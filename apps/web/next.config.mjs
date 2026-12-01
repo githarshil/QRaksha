@@ -33,6 +33,10 @@ const nextConfig = {
         source: "/api/v1/:path*",
         destination: `${apiHost}/api/v1/:path*`,
       },
+      {
+        source: "/api/notifications/:path*",
+        destination: `${apiHost}/api/notifications/:path*`,
+      },
     ];
   },
 

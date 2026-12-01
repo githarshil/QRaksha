@@ -5,7 +5,13 @@ import Link from "next/link";
 import { ArrowLeft, Info, MapPin } from "@phosphor-icons/react";
 
 import dynamic from "next/dynamic";
-import { VoiceVerdictType, VoiceLanguageCode, formatVoiceScript } from "@qraksha/shared";
+import {
+  VoiceVerdictType,
+  VoiceLanguageCode,
+  formatVoiceScript,
+  GuardianAlertResponse,
+  GuardianAlertVerdict,
+} from "@qraksha/shared";
 import { CameraCaptureSkeleton } from "../../components/camera-capture-skeleton";
 import { VerdictCard } from "../../components/verdict-card";
 
@@ -23,7 +29,8 @@ const CameraCapture = dynamic(
 );
 import { VoiceOrb } from "../../components/voice-orb";
 import { LanguageSelector, getInitialVoiceLanguage } from "../../components/language-selector";
-import { runCustomerCheck, AuditResult, ApiError } from "../../lib/api";
+import { WhatsAppReminderCard } from "../../components/whatsapp-reminder-card";
+import { runCustomerCheck, sendGuardianWhatsappAlert, AuditResult, ApiError } from "../../lib/api";
 import { useVerdictAudio } from "../../hooks/use-verdict-audio";
 
 export default function CustomerCheckPage() {
@@ -33,6 +40,74 @@ export default function CustomerCheckPage() {
 
   // Voice Assistant state
   const [voiceLang, setVoiceLang] = useState<VoiceLanguageCode>("en-IN");
+
+  // WhatsApp Guardian Alert state (auto-sends shop name & QR verdict on scan when toggled ON)
+  const [whatsappEnabled, setWhatsappEnabled] = useState(false);
+  const [whatsappPhone, setWhatsappPhone] = useState("+91");
+  const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false);
+  const [whatsappResult, setWhatsappResult] = useState<GuardianAlertResponse | null>(null);
+  const [whatsappError, setWhatsappError] = useState<string | null>(null);
+  const [lastScannedShopName, setLastScannedShopName] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("qraksha_whatsapp_to");
+      if (saved) setWhatsappPhone(saved);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, []);
+
+  const handleWhatsappPhoneChange = useCallback((value: string) => {
+    setWhatsappPhone(value);
+    try {
+      window.localStorage.setItem("qraksha_whatsapp_to", value);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  /**
+   * Extracts payee display name (pn) from a UPI QR payload as a fallback
+   * when the merchant isn't registered in QRaksha yet.
+   */
+  const extractShopNameFromQr = useCallback((qrPayload?: string): string | undefined => {
+    if (!qrPayload) return undefined;
+    try {
+      const parsed = new URL(qrPayload);
+      const pn = parsed.searchParams.get("pn")?.trim();
+      if (pn) return pn;
+      const pa = parsed.searchParams.get("pa")?.trim();
+      if (pa) return pa;
+    } catch {
+      // Not a standard URL; ignore
+    }
+    return undefined;
+  }, []);
+
+  const triggerGuardianAlert = useCallback(
+    async (params: { shopName?: string; verdict: GuardianAlertVerdict; reason?: string }) => {
+      setIsSendingWhatsapp(true);
+      setWhatsappError(null);
+      setWhatsappResult(null);
+
+      try {
+        const res = await sendGuardianWhatsappAlert({
+          to: whatsappPhone.trim(),
+          shopName: params.shopName,
+          verdict: params.verdict,
+          reason: params.reason,
+        });
+        setWhatsappResult(res);
+      } catch (err) {
+        const error = err as ApiError;
+        setWhatsappError(error.message || "Could not send Guardian WhatsApp alert.");
+      } finally {
+        setIsSendingWhatsapp(false);
+      }
+    },
+    [whatsappPhone],
+  );
   const {
     voiceState,
     amplitude,
@@ -155,6 +230,19 @@ export default function CustomerCheckPage() {
           voiceClips: result.voiceClips,
           lang: voiceLang,
         });
+
+        // 4. Auto-send Guardian WhatsApp alert with shop name & QR verdict if toggle is enabled
+        const resolvedShopName =
+          result.merchantDisplayName || extractShopNameFromQr(data.qrPayload);
+        setLastScannedShopName(resolvedShopName);
+
+        if (whatsappEnabled) {
+          void triggerGuardianAlert({
+            shopName: resolvedShopName,
+            verdict: verdictKey,
+            reason: result.reason,
+          });
+        }
       } catch (err) {
         const error = err as ApiError;
         setApiError(
@@ -173,6 +261,9 @@ export default function CustomerCheckPage() {
       primeAudioContext,
       stopVoice,
       voiceLang,
+      whatsappEnabled,
+      extractShopNameFromQr,
+      triggerGuardianAlert,
     ],
   );
 
@@ -248,6 +339,29 @@ export default function CustomerCheckPage() {
         </span>
         <LanguageSelector currentLang={voiceLang} onSelectLang={handleLanguageChange} />
       </div>
+
+      {/* Guardian WhatsApp Alert Toggle & Action */}
+      <WhatsAppReminderCard
+        enabled={whatsappEnabled}
+        onToggle={() => {
+          setWhatsappEnabled((prev) => !prev);
+          setWhatsappError(null);
+        }}
+        phone={whatsappPhone}
+        onPhoneChange={handleWhatsappPhoneChange}
+        isSending={isSendingWhatsapp}
+        result={whatsappResult}
+        error={whatsappError}
+        hasScannedVerdict={Boolean(verdictResult)}
+        onSendNow={() => {
+          void triggerGuardianAlert({
+            shopName:
+              verdictResult?.merchantDisplayName || lastScannedShopName || "Sharma Tea Stall",
+            verdict: verdictResult ? getVoiceVerdictKey(verdictResult) : "VERIFIED",
+            reason: verdictResult?.reason,
+          });
+        }}
+      />
 
       {/* Explanatory Banner */}
       {!verdictResult && !isVerifying && (
