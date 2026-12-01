@@ -18,6 +18,10 @@ import {
   VoiceVerdictResponse,
   MerchantStatsResult,
   VerdictReason,
+  AppointmentReminderInput,
+  AppointmentReminderResponse,
+  GuardianAlertInput,
+  GuardianAlertResponse,
 } from "@qraksha/shared";
 import { getActiveMerchantId } from "./constants";
 
@@ -827,4 +831,102 @@ export async function getMerchantStats(merchantId?: string): Promise<MerchantSta
   }
 
   return json.data as MerchantStatsResult;
+}
+
+/**
+ * Sends a WhatsApp Appointment Reminder template message via the backend Twilio endpoint.
+ */
+export async function sendWhatsappAppointmentReminder(
+  input: AppointmentReminderInput,
+  authToken: string = "mock-merchant-token",
+): Promise<AppointmentReminderResponse> {
+  const apiOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  const url = `${apiOrigin}/api/notifications/whatsapp/appointment-reminder`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(input),
+    });
+  } catch (networkError) {
+    throw new ApiError(
+      "Unable to reach QRaksha notification service. Ensure the API server is running.",
+      "NETWORK_ERROR",
+      0,
+      networkError,
+    );
+  }
+
+  const json = await response.json().catch(() => null);
+  if (!response.ok) {
+    const errorPayload = json?.error;
+    const detailMsg = Array.isArray(errorPayload?.details)
+      ? errorPayload.details
+          .map((d: { field?: string; message?: string }) => d.message)
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    throw new ApiError(
+      detailMsg || errorPayload?.message || "Failed to send WhatsApp reminder.",
+      errorPayload?.code || "UNKNOWN_ERROR",
+      response.status,
+      errorPayload?.details,
+    );
+  }
+
+  return json as AppointmentReminderResponse;
+}
+
+/**
+ * Sends a QRaksha Guardian WhatsApp alert with the scanned shop name and QR trust status.
+ */
+export async function sendGuardianWhatsappAlert(
+  input: GuardianAlertInput,
+  authToken: string = "mock-merchant-token",
+): Promise<GuardianAlertResponse> {
+  const apiOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  const url = `${apiOrigin}/api/notifications/whatsapp/guardian-alert`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(input),
+    });
+  } catch (networkError) {
+    throw new ApiError(
+      "Unable to reach QRaksha notification service. Ensure the API server is running.",
+      "NETWORK_ERROR",
+      0,
+      networkError,
+    );
+  }
+
+  const json = await response.json().catch(() => null);
+  if (!response.ok) {
+    const errorPayload = json?.error;
+    const detailMsg = Array.isArray(errorPayload?.details)
+      ? errorPayload.details
+          .map((d: { field?: string; message?: string }) => d.message)
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    throw new ApiError(
+      detailMsg || errorPayload?.message || "Failed to send Guardian WhatsApp alert.",
+      errorPayload?.code || "UNKNOWN_ERROR",
+      response.status,
+      errorPayload?.details,
+    );
+  }
+
+  return json as GuardianAlertResponse;
 }

@@ -1,8 +1,10 @@
 import "dotenv/config";
 import { app } from "./app.js";
 import { initSentry } from "./config/sentry.js";
+import { loadTwilioConfig } from "./config/twilio.js";
 
 initSentry();
+loadTwilioConfig();
 
 const port = process.env.PORT || 4000;
 

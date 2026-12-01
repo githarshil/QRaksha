@@ -38,6 +38,10 @@ const PII_KEYS = [
   "private_key",
   "chainprivatekey",
   "chain_private_key",
+  "authtoken",
+  "auth_token",
+  "twilioauthtoken",
+  "twilio_auth_token",
 ];
 
 /**

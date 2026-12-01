@@ -76,3 +76,55 @@ Audio files are statically served from `/audio/{verdict}_{lang}.mp3` (under `app
   - `apps/web/public/audio/unverified_kn.mp3`
 
 To replace or add audio files, place `.mp3` files in `apps/web/public/audio/` matching `{verdict}_{lang}.mp3`. If an MP3 is missing or autoplay is blocked on cold NFC tap, playback automatically falls back to browser `window.speechSynthesis` in `en-IN`, `hi-IN`, or `kn-IN`.
+
+## WhatsApp Appointment Reminders (Twilio)
+
+The API supports sending WhatsApp Appointment Reminder template messages through Twilio's Content API (`client.messages.create`) and receiving delivery status webhooks.
+
+### Environment Variables
+
+Configure these variables in `apps/api/.env` (see `apps/api/.env.example`). The API fails fast at startup if any are missing:
+
+| Variable                                  | Description                                     | Example                              |
+| :---------------------------------------- | :---------------------------------------------- | :----------------------------------- |
+| `TWILIO_ACCOUNT_SID`                      | Twilio Account SID                              | `ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` |
+| `TWILIO_AUTH_TOKEN`                       | Twilio Auth Token                               | `your-twilio-auth-token`             |
+| `TWILIO_WHATSAPP_FROM`                    | Twilio WhatsApp sender number                   | `whatsapp:+14155238886`              |
+| `TWILIO_CONTENT_SID_APPOINTMENT_REMINDER` | Approved/Sandbox Content Template SID (`HX...`) | `HXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` |
+
+### Endpoint
+
+- **Send reminder:** `POST /api/notifications/whatsapp/appointment-reminder` (requires `Authorization: Bearer <token>`)
+  - Request body:
+    ```json
+    {
+      "to": "+919876543210",
+      "date": "12/1",
+      "time": "3pm"
+    }
+    ```
+  - Success (`200 OK`):
+    ```json
+    {
+      "success": true,
+      "messageSid": "SMxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "status": "queued"
+    }
+    ```
+- **Delivery status webhook:** `POST /api/webhooks/twilio/whatsapp-status`
+  - Validates the `X-Twilio-Signature` header via `twilio.validateRequest` and logs delivery status transitions (`queued`, `sent`, `delivered`, `read`, `failed`).
+
+### Manual Test (`curl`)
+
+```bash
+curl -X POST http://localhost:4000/api/notifications/whatsapp/appointment-reminder \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer mock-merchant-token" \
+  -d '{"to":"+919876543210","date":"12/1","time":"3pm"}'
+```
+
+### Sandbox Setup Notes
+
+- The recipient must first join the Twilio WhatsApp sandbox by sending `join <sandbox-code>` from their WhatsApp to the sandbox number (`+14155238886`). Otherwise Twilio returns error `63015` / `63016`.
+- Sandbox membership expires after **72 hours**, after which the recipient must re-join.
+- Going to production requires an approved WhatsApp sender and an approved message template, at which point `TWILIO_WHATSAPP_FROM` and `TWILIO_CONTENT_SID_APPOINTMENT_REMINDER` must be updated.

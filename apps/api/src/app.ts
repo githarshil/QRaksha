@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import { apiRouter } from "./routes/index.js";
 import { ttsRouter } from "./routes/tts.js";
+import { notificationsRouter } from "./routes/notifications.js";
+import { webhooksRouter } from "./routes/webhooks.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import { requestLogger } from "./middleware/logger.middleware.js";
 
@@ -49,6 +51,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api/tts", ttsRouter);
+app.use("/api/notifications", notificationsRouter);
+app.use("/api/webhooks", webhooksRouter);
 app.use("/api/v1", apiRouter);
 
 // 404 handler

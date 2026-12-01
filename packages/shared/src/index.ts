@@ -4,6 +4,7 @@ export * from "./schemas/audit.js";
 export * from "./schemas/dispute.js";
 export * from "./schemas/auth.js";
 export * from "./schemas/voice.js";
+export * from "./schemas/notification.js";
 export * from "./voice/messages.js";
 export * from "./utils/ai-boundary-guard.js";
 export * from "./utils/qr-normalizer.js";
