@@ -1,5 +1,4 @@
 import React from "react";
-import Image from "next/image";
 import Link from "next/link";
 import {
   ShieldCheck,
@@ -24,6 +23,15 @@ import { CredentialHashChip } from "@/components/credential-hash-chip";
 import { InteractiveDemo } from "@/components/interactive-demo";
 
 import { RisographGrainWave } from "@/components/risograph-grain-wave";
+import { PhoneHero } from "@/components/phone-hero";
+import { DEFAULT_POSE, type PhonePoseConfig } from "@/components/phone-hero/constants";
+
+const LANDING_HERO_POSE: PhonePoseConfig = {
+  ...DEFAULT_POSE,
+  position: [0.65, -4.15, 0.0],
+  cameraPosition: [0.0, 0.15, 19.4],
+  fov: 37.5,
+};
 
 export default function HomePage() {
   return (
@@ -31,8 +39,8 @@ export default function HomePage() {
       {/* Floating Capsule Navbar */}
       <Navbar />
 
-      {/* SECTION 1: HERO (Dark: --bg-ink) */}
-      <section className="relative w-full overflow-hidden pt-28 md:pt-36 lg:pt-40 pb-8 md:pb-10 bg-ink border-b border-border flex flex-col justify-center min-h-[calc(100vh-4rem)]">
+      {/* SECTION 1: HERO (Dark: --bg-ink) — sized to fit Navbar + H1 + 3D Phone + Marquee in 100svh */}
+      <section className="relative w-full overflow-hidden pt-20 sm:pt-24 pb-0 bg-ink border-b border-border flex flex-col h-[calc(100svh-2rem)] min-h-[600px] max-h-[920px]">
         {/* Animated risograph grain wave gradient background */}
         <RisographGrainWave />
 
@@ -42,23 +50,22 @@ export default function HomePage() {
           className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-brand/10 rounded-full blur-[140px] pointer-events-none"
         />
 
-        <div className="relative w-full flex-1 max-w-[1200px] mx-auto px-6 md:px-12 flex flex-col items-center text-center">
+        <div className="relative w-full flex-1 min-h-0 max-w-[1200px] mx-auto px-6 md:px-12 flex flex-col items-center text-center">
           {/* Hero H1 */}
-          <h1 className="text-3xl sm:text-5xl md:text-6xl font-medium tracking-tight text-text max-w-4xl leading-[1.08] mb-8 md:mb-12">
+          <h1 className="relative z-10 shrink-0 text-3xl sm:text-5xl md:text-[3.35rem] font-medium tracking-tight text-text max-w-4xl leading-[1.06] mt-2 md:mt-4">
             Know the QR is real before you pay.
           </h1>
 
-          {/* Hero visual: final, fixed asset — rendered as-is (no filters/masks). mt-auto + negative
-              bottom margin (equal to the section's pb) pin it flush to the hero's bottom edge so the
-              phone bleeds off; the section's overflow-hidden does the clipping. */}
-          <div className="mt-auto -mb-8 md:-mb-10 w-full flex justify-center">
-            <Image
-              src="/hero-phone.png"
-              alt="QRaksha scanner verifying a physical UPI QR sticker"
-              width={1024}
-              height={682}
-              priority
-              className="block w-full max-w-[680px] h-auto animate-hero-float"
+          {/* Interactive 3D smartphone hero (transparent canvas over RisographGrainWave).
+              Fills remaining viewport height so headline + full phone fit on a single screen. */}
+          <div className="relative flex-1 min-h-0 -mx-6 sm:mx-0 w-[calc(100%+3rem)] sm:w-full max-w-[960px] -mt-4 sm:-mt-8 md:-mt-12 flex justify-center">
+            <PhoneHero
+              autoRotate
+              interactive
+              showCards
+              scanSpeed={1.0}
+              pose={LANDING_HERO_POSE}
+              className="w-full h-full"
             />
           </div>
         </div>
