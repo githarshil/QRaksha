@@ -65,104 +65,102 @@ export async function runAgentPipeline(
     );
   }
 
-  // Identity Agent
-  const identityOutput = await runIdentityAgent({
-    qrPayload,
-    lookupResult,
-  });
+  // Run Identity, Context, Vision, and Attestation agents truly in parallel
+  const visionPromise =
+    options.simulateFailAgent === "vision"
+      ? (() => {
+          degradedCheck = true;
+          logger.warn(
+            "Vision agent unavailable; falling back to degraded mode",
+            options.correlationId,
+            {
+              failedAgent: "vision",
+              degradedCheck: true,
+            },
+          );
+          return Promise.resolve({
+            status: "warn" as const,
+            reason: "Vision agent unavailable; proceeding with degraded check",
+            metadata: { degraded: true },
+          });
+        })()
+      : runVisionAgent({
+          photoBase64,
+          referenceEmbedding: lookupResult?.referenceEmbedding,
+        }).catch(() => {
+          degradedCheck = true;
+          logger.warn(
+            "Vision agent encountered an error; falling back to degraded mode",
+            options.correlationId,
+            {
+              failedAgent: "vision",
+              degradedCheck: true,
+            },
+          );
+          return {
+            status: "warn" as const,
+            reason: "Vision agent encountered an error; proceeding with degraded check",
+            metadata: { degraded: true },
+          };
+        });
 
-  // Context Agent (uses exact GPS coordinates for distance calculation)
-  const contextOutput = await runContextAgent({
-    liveLatitude: latitude,
-    liveLongitude: longitude,
-    boundLat: lookupResult?.boundLat,
-    boundLng: lookupResult?.boundLng,
-    boundRadiusM: lookupResult?.boundRadiusM,
-  });
+  const attestationPromise =
+    options.simulateFailAgent === "attestation"
+      ? (() => {
+          degradedCheck = true;
+          logger.warn(
+            "Attestation agent unavailable; falling back to degraded mode",
+            options.correlationId,
+            {
+              failedAgent: "attestation",
+              degradedCheck: true,
+            },
+          );
+          return Promise.resolve({
+            status: "pass" as const,
+            diversityScore: 0.0,
+            signalCount: 0,
+            reason: "Attestation agent unavailable; proceeding with degraded check",
+            metadata: { degraded: true },
+          });
+        })()
+      : runAttestationAgent({
+          credentialId: lookupResult?.credentialId,
+          db,
+        }).catch(() => {
+          degradedCheck = true;
+          logger.warn(
+            "Attestation agent encountered an error; falling back to degraded mode",
+            options.correlationId,
+            {
+              failedAgent: "attestation",
+              degradedCheck: true,
+            },
+          );
+          return {
+            status: "pass" as const,
+            diversityScore: 0.0,
+            signalCount: 0,
+            reason: "Attestation agent encountered an error; proceeding with degraded check",
+            metadata: { degraded: true },
+          };
+        });
 
-  // Vision Agent (Soft signal with degraded mode fallback)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let visionOutput: any;
-  if (options.simulateFailAgent === "vision") {
-    degradedCheck = true;
-    logger.warn("Vision agent unavailable; falling back to degraded mode", options.correlationId, {
-      failedAgent: "vision",
-      degradedCheck: true,
-    });
-    visionOutput = {
-      status: "warn",
-      reason: "Vision agent unavailable; proceeding with degraded check",
-      metadata: { degraded: true },
-    };
-  } else {
-    try {
-      visionOutput = await runVisionAgent({
-        photoBase64,
-        referenceEmbedding: lookupResult?.referenceEmbedding,
-      });
-    } catch (_visionErr) {
-      degradedCheck = true;
-      logger.warn(
-        "Vision agent encountered an error; falling back to degraded mode",
-        options.correlationId,
-        {
-          failedAgent: "vision",
-          degradedCheck: true,
-        },
-      );
-      visionOutput = {
-        status: "warn",
-        reason: "Vision agent encountered an error; proceeding with degraded check",
-        metadata: { degraded: true },
-      };
-    }
-  }
-
-  // Attestation Agent (With degraded mode fallback)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let attestationOutput: any;
-  if (options.simulateFailAgent === "attestation") {
-    degradedCheck = true;
-    logger.warn(
-      "Attestation agent unavailable; falling back to degraded mode",
-      options.correlationId,
-      {
-        failedAgent: "attestation",
-        degradedCheck: true,
-      },
-    );
-    attestationOutput = {
-      status: "pass",
-      diversityScore: 0.0,
-      signalCount: 0,
-      reason: "Attestation agent unavailable; proceeding with degraded check",
-      metadata: { degraded: true },
-    };
-  } else {
-    try {
-      attestationOutput = await runAttestationAgent({
-        credentialId: lookupResult?.credentialId,
-        db,
-      });
-    } catch (_attestErr) {
-      degradedCheck = true;
-      logger.warn(
-        "Attestation agent encountered an error; falling back to degraded mode",
-        options.correlationId,
-        {
-          failedAgent: "attestation",
-          degradedCheck: true,
-        },
-      );
-      attestationOutput = {
-        status: "pass",
-        diversityScore: 0.0,
-        signalCount: 0,
-        reason: "Attestation agent encountered an error; proceeding with degraded check",
-        metadata: { degraded: true },
-      };
-    }
-  }
+  const [identityOutput, contextOutput, visionOutput, attestationOutput] = await Promise.all([
+    runIdentityAgent({
+      qrPayload,
+      lookupResult,
+    }),
+    runContextAgent({
+      liveLatitude: latitude,
+      liveLongitude: longitude,
+      boundLat: lookupResult?.boundLat,
+      boundLng: lookupResult?.boundLng,
+      boundRadiusM: lookupResult?.boundRadiusM,
+    }),
+    visionPromise,
+    attestationPromise,
+  ]);
 
   // 3. Step 3: Misbinding Agent
   const misbindingOutput = await runMisbindingAgent({

@@ -826,6 +826,9 @@ export class MerchantService {
     };
   }
 
+  private statsCache = new Map<string, { data: MerchantStatsResult; expiresAt: number }>();
+  private statsRpcStrategy: "unknown" | "public" | "comparison" | "fallback" = "unknown";
+
   /**
    * Retrieves canonical merchant stats from comparison.get_merchant_stats SQL function.
    * Single source of truth for active QRs and clean audits.
@@ -841,35 +844,62 @@ export class MerchantService {
       };
     }
 
-    try {
-      // 1. Try public schema wrapper RPC
-      const { data, error } = await this.db.rpc("get_merchant_stats", {
-        p_merchant_id: merchantId,
-      });
+    if (process.env.NODE_ENV !== "test") {
+      const cached = this.statsCache.get(merchantId);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
+    }
 
-      if (!error && data) {
-        const row = Array.isArray(data) ? data[0] : data;
-        return {
-          activeQrs: Number(row?.active_qrs ?? 0),
-          cleanAudits: Number(row?.clean_audits ?? 0),
-          totalAudits: Number(row?.total_audits ?? 0),
-          flaggedAudits: Number(row?.flagged_audits ?? 0),
-        };
+    const cacheAndReturn = (result: MerchantStatsResult): MerchantStatsResult => {
+      if (process.env.NODE_ENV !== "test") {
+        this.statsCache.set(merchantId, {
+          data: result,
+          expiresAt: Date.now() + 10_000,
+        });
+      }
+      return result;
+    };
+
+    try {
+      // 1. Try public schema wrapper RPC (skip if previously known unavailable)
+      if (this.statsRpcStrategy === "unknown" || this.statsRpcStrategy === "public") {
+        const { data, error } = await this.db.rpc("get_merchant_stats", {
+          p_merchant_id: merchantId,
+        });
+
+        if (!error && data) {
+          this.statsRpcStrategy = "public";
+          const row = Array.isArray(data) ? data[0] : data;
+          return cacheAndReturn({
+            activeQrs: Number(row?.active_qrs ?? 0),
+            cleanAudits: Number(row?.clean_audits ?? 0),
+            totalAudits: Number(row?.total_audits ?? 0),
+            flaggedAudits: Number(row?.flagged_audits ?? 0),
+          });
+        }
       }
 
-      // 2. Try comparison schema directly
-      const { data: compData, error: compError } = await this.db
-        .schema("comparison")
-        .rpc("get_merchant_stats", { p_merchant_id: merchantId });
+      // 2. Try comparison schema directly (skip if previously known unavailable)
+      if (this.statsRpcStrategy === "unknown" || this.statsRpcStrategy === "comparison") {
+        const { data: compData, error: compError } = await this.db
+          .schema("comparison")
+          .rpc("get_merchant_stats", { p_merchant_id: merchantId });
 
-      if (!compError && compData) {
-        const compRow = Array.isArray(compData) ? compData[0] : compData;
-        return {
-          activeQrs: Number(compRow?.active_qrs ?? 0),
-          cleanAudits: Number(compRow?.clean_audits ?? 0),
-          totalAudits: Number(compRow?.total_audits ?? 0),
-          flaggedAudits: Number(compRow?.flagged_audits ?? 0),
-        };
+        if (!compError && compData) {
+          this.statsRpcStrategy = "comparison";
+          const compRow = Array.isArray(compData) ? compData[0] : compData;
+          return cacheAndReturn({
+            activeQrs: Number(compRow?.active_qrs ?? 0),
+            cleanAudits: Number(compRow?.clean_audits ?? 0),
+            totalAudits: Number(compRow?.total_audits ?? 0),
+            flaggedAudits: Number(compRow?.flagged_audits ?? 0),
+          });
+        }
+      }
+
+      if (process.env.NODE_ENV !== "test") {
+        this.statsRpcStrategy = "fallback";
       }
     } catch {
       // Proceed to exact COUNT query fallback
@@ -905,12 +935,12 @@ export class MerchantService {
         .eq("verdict", "WARNING"),
     ]);
 
-    return {
+    return cacheAndReturn({
       activeQrs: qrsRes.count ?? 0,
       cleanAudits: cleanRes.count ?? 0,
       totalAudits: totalRes.count ?? 0,
       flaggedAudits: flaggedRes.count ?? 0,
-    };
+    });
   }
 }
 

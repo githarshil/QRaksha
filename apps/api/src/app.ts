@@ -40,6 +40,7 @@ app.use(
       }
       return callback(null, false);
     },
+    maxAge: 86400,
   }),
 );
 
