@@ -3,8 +3,16 @@
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ShieldWarning, Warning, SpinnerGap } from "@phosphor-icons/react";
+import {
+  ArrowLeft,
+  ArrowSquareOut,
+  ShieldWarning,
+  Warning,
+  SpinnerGap,
+} from "@phosphor-icons/react";
 import { fileDispute, FileDisputeResult } from "../../../../lib/api";
+
+const CYBERCRIME_PORTAL_URL = "https://cybercrime.gov.in/login";
 
 function DisputeForm() {
   const searchParams = useSearchParams();
@@ -91,15 +99,24 @@ function DisputeForm() {
         </div>
 
         <div className="flex flex-col gap-2.5 w-full">
+          <a
+            href={CYBERCRIME_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-red-glass min-h-[44px] h-11 px-4 rounded-[16px] text-white font-medium text-xs flex items-center justify-center gap-2"
+          >
+            <ArrowSquareOut className="w-4 h-4" weight="bold" />
+            <span>File Report on Cybercrime Portal</span>
+          </a>
           <Link
             href="/dashboard"
-            className="btn-red-glass h-11 px-4 rounded-[16px] text-white font-medium text-xs flex items-center justify-center gap-2"
+            className="btn-pill-secondary min-h-[44px] h-11 px-4 rounded-[16px] text-xs font-medium flex items-center justify-center gap-2 transition-colors"
           >
             <span>Return to Merchant Dashboard</span>
           </Link>
           <Link
             href="/audit/run"
-            className="btn-pill-secondary h-11 px-4 rounded-[16px] text-xs font-medium flex items-center justify-center transition-colors"
+            className="btn-pill-secondary min-h-[44px] h-11 px-4 rounded-[16px] text-xs font-medium flex items-center justify-center transition-colors"
           >
             <span>Run Another Audit Scan</span>
           </Link>
@@ -192,7 +209,7 @@ function DisputeForm() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="btn-red-glass mt-2 h-11 px-4 text-white font-medium text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+          className="btn-red-glass mt-2 min-h-[44px] h-11 px-4 text-white font-medium text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
         >
           {isSubmitting ? (
             <>
@@ -206,6 +223,16 @@ function DisputeForm() {
             </>
           )}
         </button>
+
+        <a
+          href={CYBERCRIME_PORTAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-pill-secondary min-h-[44px] h-11 px-4 rounded-[16px] text-xs font-medium flex items-center justify-center gap-2 transition-colors border border-[var(--btn-secondary-border)] hover:border-[#E0262F] text-[var(--text-primary)]"
+        >
+          <ArrowSquareOut className="w-4 h-4 text-[#E0262F]" weight="bold" />
+          <span>File Report on Cybercrime Portal</span>
+        </a>
 
         <p className="text-[10px] text-center text-[#6B7280] leading-relaxed mt-1">
           Frivolous or malicious filings will be rejected and may result in penalties to your
