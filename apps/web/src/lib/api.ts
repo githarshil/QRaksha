@@ -64,6 +64,52 @@ export const API_BASE_URL = normalizeApiBaseUrl(
 
 let warmUpAttempted = false;
 
+const readCache = new Map<string, { data: unknown; expiresAt: number }>();
+const inflightReads = new Map<string, Promise<unknown>>();
+
+/**
+ * Clears the client-side read cache (called after mutations or stats invalidation).
+ */
+export function invalidateApiReadCache(): void {
+  readCache.clear();
+}
+
+/**
+ * Lightweight client-side TTL cache + in-flight request deduplication for GET endpoints.
+ * Skipped during SSR and unit tests to keep test behavior deterministic.
+ */
+async function withReadCache<T>(
+  cacheKey: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>,
+): Promise<T> {
+  if (typeof window === "undefined" || process.env.NODE_ENV === "test") {
+    return fetcher();
+  }
+
+  const cached = readCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data as T;
+  }
+
+  const existing = inflightReads.get(cacheKey);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const promise = fetcher()
+    .then((data) => {
+      readCache.set(cacheKey, { data, expiresAt: Date.now() + ttlMs });
+      return data;
+    })
+    .finally(() => {
+      inflightReads.delete(cacheKey);
+    });
+
+  inflightReads.set(cacheKey, promise);
+  return promise;
+}
+
 /**
  * Fires a lightweight non-blocking warm-up call to wake sleeping Render free-tier instances.
  * Non-blocking, short timeout (3s), all errors/timeouts swallowed silently.
@@ -216,36 +262,37 @@ export async function confirmProofOfPossession(
 export async function getCredentialVerification(
   credentialId: string,
 ): Promise<VerifyCredentialResult> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}/verify/${encodeURIComponent(credentialId)}`, {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-  } catch (networkError) {
-    throw new ApiError(
-      "Unable to connect to QRaksha server. Please check your connection and try again.",
-      "NETWORK_ERROR",
-      0,
-      networkError,
-    );
-  }
+  const url = `${API_BASE_URL}/verify/${encodeURIComponent(credentialId)}`;
+  return withReadCache(url, 20_000, async () => {
+    let response: Response;
+    try {
+      // Omit Content-Type on GET to avoid triggering an extra CORS OPTIONS preflight
+      response = await fetch(url, {
+        method: "GET",
+      });
+    } catch (networkError) {
+      throw new ApiError(
+        "Unable to connect to QRaksha server. Please check your connection and try again.",
+        "NETWORK_ERROR",
+        0,
+        networkError,
+      );
+    }
 
-  const json = await response.json().catch(() => null);
+    const json = await response.json().catch(() => null);
 
-  if (!response.ok) {
-    const errorPayload = json?.error;
-    throw new ApiError(
-      errorPayload?.message || "Credential verification failed",
-      errorPayload?.code || "UNKNOWN_ERROR",
-      response.status,
-      errorPayload?.details,
-    );
-  }
+    if (!response.ok) {
+      const errorPayload = json?.error;
+      throw new ApiError(
+        errorPayload?.message || "Credential verification failed",
+        errorPayload?.code || "UNKNOWN_ERROR",
+        response.status,
+        errorPayload?.details,
+      );
+    }
 
-  return json.data as VerifyCredentialResult;
+    return json.data as VerifyCredentialResult;
+  });
 }
 
 export interface AuditResult {
@@ -332,33 +379,34 @@ export async function getAuditHistory(
     url += `&credentialId=${encodeURIComponent(credentialId)}`;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (networkError) {
-    throw new ApiError(
-      "Unable to fetch audit history. Please check your connection.",
-      "NETWORK_ERROR",
-      0,
-      networkError,
-    );
-  }
+  return withReadCache(url, 15_000, async () => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+      });
+    } catch (networkError) {
+      throw new ApiError(
+        "Unable to fetch audit history. Please check your connection.",
+        "NETWORK_ERROR",
+        0,
+        networkError,
+      );
+    }
 
-  const json = await response.json().catch(() => null);
+    const json = await response.json().catch(() => null);
 
-  if (!response.ok) {
-    const errorPayload = json?.error;
-    throw new ApiError(
-      errorPayload?.message || "Failed to load audit history",
-      errorPayload?.code || "UNKNOWN_ERROR",
-      response.status,
-    );
-  }
+    if (!response.ok) {
+      const errorPayload = json?.error;
+      throw new ApiError(
+        errorPayload?.message || "Failed to load audit history",
+        errorPayload?.code || "UNKNOWN_ERROR",
+        response.status,
+      );
+    }
 
-  return json.data as AuditHistoryResponse;
+    return json.data as AuditHistoryResponse;
+  });
 }
 
 export async function runCustomerCheck(input: {
@@ -539,22 +587,24 @@ export async function getRegisteredQrs(credentialId: string): Promise<
     created_at: string;
   }>
 > {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}/credentials/${encodeURIComponent(credentialId)}/qrs`, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (networkError) {
-    throw new ApiError("Unable to load registered QRs.", "NETWORK_ERROR", 0, networkError);
-  }
+  const url = `${API_BASE_URL}/credentials/${encodeURIComponent(credentialId)}/qrs`;
+  return withReadCache(url, 15_000, async () => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+      });
+    } catch (networkError) {
+      throw new ApiError("Unable to load registered QRs.", "NETWORK_ERROR", 0, networkError);
+    }
 
-  const json = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new ApiError("Failed to fetch registered QRs", "UNKNOWN_ERROR", response.status);
-  }
+    const json = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new ApiError("Failed to fetch registered QRs", "UNKNOWN_ERROR", response.status);
+    }
 
-  return json.data;
+    return json.data;
+  });
 }
 
 export async function fileDispute(input: {
@@ -783,54 +833,56 @@ export async function getMyCredentials(merchantId?: string): Promise<{
     ? `${API_BASE_URL}/credentials/me?merchantId=${encodeURIComponent(merchantId)}`
     : `${API_BASE_URL}/credentials/me`;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (networkError) {
-    throw new ApiError("Unable to fetch merchant credentials.", "NETWORK_ERROR", 0, networkError);
-  }
+  return withReadCache(url, 15_000, async () => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+      });
+    } catch (networkError) {
+      throw new ApiError("Unable to fetch merchant credentials.", "NETWORK_ERROR", 0, networkError);
+    }
 
-  const json = await response.json().catch(() => null);
-  if (!response.ok) {
-    const errorPayload = json?.error;
-    throw new ApiError(
-      errorPayload?.message || "Failed to fetch credentials",
-      errorPayload?.code || "UNKNOWN_ERROR",
-      response.status,
-    );
-  }
+    const json = await response.json().catch(() => null);
+    if (!response.ok) {
+      const errorPayload = json?.error;
+      throw new ApiError(
+        errorPayload?.message || "Failed to fetch credentials",
+        errorPayload?.code || "UNKNOWN_ERROR",
+        response.status,
+      );
+    }
 
-  return json.data;
+    return json.data;
+  });
 }
 
 export async function getMerchantStats(merchantId?: string): Promise<MerchantStatsResult> {
   const activeId = merchantId || getActiveMerchantId();
   const url = `${API_BASE_URL}/merchants/${encodeURIComponent(activeId)}/stats`;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (networkError) {
-    throw new ApiError("Unable to fetch merchant statistics.", "NETWORK_ERROR", 0, networkError);
-  }
+  return withReadCache(url, 15_000, async () => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+      });
+    } catch (networkError) {
+      throw new ApiError("Unable to fetch merchant statistics.", "NETWORK_ERROR", 0, networkError);
+    }
 
-  const json = await response.json().catch(() => null);
-  if (!response.ok) {
-    const errorPayload = json?.error;
-    throw new ApiError(
-      errorPayload?.message || "Failed to fetch merchant stats",
-      errorPayload?.code || "UNKNOWN_ERROR",
-      response.status,
-    );
-  }
+    const json = await response.json().catch(() => null);
+    if (!response.ok) {
+      const errorPayload = json?.error;
+      throw new ApiError(
+        errorPayload?.message || "Failed to fetch merchant stats",
+        errorPayload?.code || "UNKNOWN_ERROR",
+        response.status,
+      );
+    }
 
-  return json.data as MerchantStatsResult;
+    return json.data as MerchantStatsResult;
+  });
 }
 
 /**

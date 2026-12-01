@@ -11,7 +11,12 @@ import {
 } from "@phosphor-icons/react";
 
 import { useEffect, useState, useCallback } from "react";
-import { getCredentialVerification, getMerchantStats, MerchantStatsResult } from "@/lib/api";
+import {
+  getCredentialVerification,
+  getMerchantStats,
+  invalidateApiReadCache,
+  MerchantStatsResult,
+} from "@/lib/api";
 import { ThemeToggleButton } from "@/components/theme-toggle-button";
 import { getActiveCredentialId, getActiveMerchantId } from "@/lib/constants";
 
@@ -64,15 +69,21 @@ export default function DashboardPage() {
     loadAnchor();
     loadStats();
 
-    // Refetch stats on focus, visibilitychange, or mutation events for realtime freshness
-    const onFocus = () => loadStats();
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("visibilitychange", onFocus);
-    window.addEventListener("qraksha-stats-invalidate", onFocus);
+    // Refetch stats when returning to the tab or after a mutation event
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadStats();
+      }
+    };
+    const onInvalidate = () => {
+      invalidateApiReadCache();
+      loadStats();
+    };
+    window.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("qraksha-stats-invalidate", onInvalidate);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("visibilitychange", onFocus);
-      window.removeEventListener("qraksha-stats-invalidate", onFocus);
+      window.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("qraksha-stats-invalidate", onInvalidate);
     };
   }, [loadStats]);
 

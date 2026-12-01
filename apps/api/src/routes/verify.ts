@@ -10,6 +10,9 @@ import {
 
 export const verifyRouter = Router();
 
+const VERIFY_CACHE_TTL_MS = 15_000;
+const verifyCache = new Map<string, { data: VerifyCredentialResult; expiresAt: number }>();
+
 /**
  * GET /api/v1/verify/:credentialId
  * Public endpoint: Returns public credential summary + on-chain anchor verification.
@@ -26,53 +29,60 @@ verifyRouter.get(
         throw new ValidationError("credentialId parameter is required");
       }
 
-      // 1. Fetch credential by credentialId, or fallback to merchantId
-      const { data: credById, error: credError } = await supabaseAdmin
-        .schema("comparison")
-        .from("merchant_credential")
-        .select("id, merchant_id, status, trust_tier, trust_score, activated_at, voice_clips")
-        .eq("id", credentialId)
-        .maybeSingle();
-
-      if (credError) {
-        throw credError;
+      if (process.env.NODE_ENV !== "test") {
+        const cached = verifyCache.get(credentialId);
+        if (cached && cached.expiresAt > Date.now()) {
+          res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+          res.status(200).json({ data: cached.data });
+          return;
+        }
       }
-      let cred = credById;
-      if (!cred) {
-        // Fallback: check if credentialId parameter is actually a merchant_id
-        const { data: credByMerchant, error: merchErr } = await supabaseAdmin
+
+      // 1. Fetch credential by credentialId and merchantId fallback in parallel (1 RTT instead of 2)
+      const [byIdRes, byMerchantRes] = await Promise.all([
+        supabaseAdmin
+          .schema("comparison")
+          .from("merchant_credential")
+          .select("id, merchant_id, status, trust_tier, trust_score, activated_at, voice_clips")
+          .eq("id", credentialId)
+          .maybeSingle(),
+        supabaseAdmin
           .schema("comparison")
           .from("merchant_credential")
           .select("id, merchant_id, status, trust_tier, trust_score, activated_at, voice_clips")
           .eq("merchant_id", credentialId)
           .order("created_at", { ascending: false })
           .limit(1)
-          .maybeSingle();
+          .maybeSingle(),
+      ]);
 
-        if (merchErr) throw merchErr;
-        cred = credByMerchant;
+      if (byIdRes.error) {
+        throw byIdRes.error;
       }
+      const cred = byIdRes.data || byMerchantRes.data;
       if (!cred) {
+        if (byMerchantRes.error) throw byMerchantRes.error;
         throw new NotFoundError(`Merchant credential ${credentialId} not found`);
       }
 
-      // 2. Fetch merchant display name
-      const { data: merchant } = await supabaseAdmin
-        .from("merchant")
-        .select("display_name")
-        .eq("id", cred.merchant_id)
-        .maybeSingle();
+      // 2. Fetch merchant display name, primary registered QR, and latest blockchain anchor in parallel (1 RTT instead of 3)
+      const [merchantRes, qrRes, anchor] = await Promise.all([
+        supabaseAdmin
+          .from("merchant")
+          .select("display_name")
+          .eq("id", cred.merchant_id)
+          .maybeSingle(),
+        supabaseAdmin
+          .schema("comparison")
+          .from("registered_qr")
+          .select("qr_payload_hash, bound_lat, bound_lng, bound_radius_m")
+          .eq("credential_id", cred.id)
+          .maybeSingle(),
+        blockchainService.getLatestAnchor(cred.id),
+      ]);
 
-      // 3. Fetch primary registered QR
-      const { data: qr } = await supabaseAdmin
-        .schema("comparison")
-        .from("registered_qr")
-        .select("qr_payload_hash, bound_lat, bound_lng, bound_radius_m")
-        .eq("credential_id", credentialId)
-        .maybeSingle();
-
-      // 4. Fetch latest blockchain anchor
-      const anchor = await blockchainService.getLatestAnchor(credentialId);
+      const merchant = merchantRes.data;
+      const qr = qrRes.data;
 
       // 5. Recompute canonical credential hash locally
       const canonicalData: CanonicalCredentialData = {
@@ -116,6 +126,14 @@ verifyRouter.get(
         verifiedOnChain,
         voiceClips: cred.voice_clips || undefined,
       };
+
+      if (process.env.NODE_ENV !== "test") {
+        verifyCache.set(credentialId, {
+          data: result,
+          expiresAt: Date.now() + VERIFY_CACHE_TTL_MS,
+        });
+        res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+      }
 
       res.status(200).json({
         data: result,
